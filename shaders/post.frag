@@ -63,11 +63,19 @@ void main()
     vec2  texSize   = vec2(textureSize(colorTex, 0));
     vec2  texelSize = 1.0 / texSize;
 
+    vec2 center = TexCoords - 0.5;
+    float radial = length(center) * 1.8;
+
+
     float d       = texture(depthTex, TexCoords).r;
     float linearD = linearizeDepth(d);
-    float t       = clamp(linearD / 8.0, 0.0, 1.0);
-    // Smooth t so transition isn't abrupt
-    t = smoothstep(0.0, 1.0, t);
+
+    // soften depth influence too
+    float depthT = clamp(linearD / 14.0, 0.0, 1.0);
+    depthT = pow(depthT, 1.2);
+
+    // combine (still simple, but smoother than max)
+    float t = max(depthT, radial);
 
     // Base blur — grows a lot with distance
     // Controls softness of the base layer. 1.0 = sharp up close, 18.0 = very soft at distance. 
@@ -90,9 +98,47 @@ void main()
     // Blend blur and smear — more smear at distance
     vec3 painted = mix(blurred, smeared, mix(0.6, 1.0, t));
 
+    float detail = mix(1.5, 0.2, t);
+    painted *= detail;
+
     // Color quantization — fewer levels = more abstract
     float levels = mix(8.0, 4.0, t);
     painted      = quantizeColor(painted, levels);
+
+    // --- depth-based color grading ---
+    float lum = dot(painted, vec3(0.299, 0.587, 0.114));
+
+    float nearFade = smoothstep(0.0, 0.2, depthT);
+    float farFade  = smoothstep(0.2, 1.0, depthT);
+
+    // radial normalized so corners reach 1.0
+    float radialNorm = clamp(length(TexCoords - 0.5) / 0.70710678, 0.0, 1.0);
+    float edgeFade = smoothstep(0.2, 0.8, radialNorm);
+
+    // near -> slightly muted
+    // mid -> most saturated
+    // far -> desaturated
+    float saturation =
+        mix(0.5, 0.7, nearFade) *
+        mix(0.7, -0.5, farFade);
+
+    // additionally desaturate edges
+    saturation *= mix(1.0, 0.0, edgeFade);
+
+    painted = mix(vec3(lum), painted, saturation);
+
+    // brightness curve
+    float brightness =
+        mix(1.2, 1.2, nearFade) *
+        mix(1.2, -2.5, farFade);
+
+    painted *= brightness;
+
+    // slight fog lift so distance doesn't crush to black
+    float fog = farFade * 0.25;
+    painted = mix(painted, vec3(lum), fog);
+
+    painted += 0.15;
 
     FragColor = vec4(painted, 1.0);
 }

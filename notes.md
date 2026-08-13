@@ -1,0 +1,1 @@
+Current workflow for animations. Use mixamo to export base tpose with skin, use as base model. Then download the animations without skin and use all of these in the engine. Textures need manually added to a folder as mixamo doesnt seem to embed them.

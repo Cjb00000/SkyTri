@@ -12,6 +12,7 @@
 
 #include <skytri/mesh.h>
 #include <skytri/shader.h>
+#include <skytri/animator.h>  // for BoneInfo
 
 #include <string>
 #include <fstream>
@@ -32,6 +33,12 @@ public:
     string directory;
     bool gammaCorrection;
 
+    // animation data
+    std::map<std::string, BoneInfo> boneMap;
+    const aiNode*                   rootNode      = nullptr;
+    glm::mat4                       globalInverse = glm::mat4(1.0f);
+    const aiScene*                  scene         = nullptr;
+
     // constructor, expects a filepath to a 3D model.
     Model(string const &path, bool gamma = false) : gammaCorrection(gamma)
     {
@@ -46,12 +53,17 @@ public:
     }
     
 private:
+    // member importer — keeps the aiScene* alive for the lifetime of Model
+    Assimp::Importer importer;
+
     // loads a model with supported ASSIMP extensions from file and stores the resulting meshes in the meshes vector.
     void loadModel(string const &path)
     {
         // read file via ASSIMP
-        Assimp::Importer importer;
-        const aiScene* scene = importer.ReadFile(path, aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_FlipUVs | aiProcess_CalcTangentSpace);
+        scene = importer.ReadFile(path,
+            aiProcess_Triangulate    | aiProcess_GenSmoothNormals |
+            aiProcess_FlipUVs        | aiProcess_CalcTangentSpace |
+            aiProcess_LimitBoneWeights);
         // check for errors
         if(!scene || scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE || !scene->mRootNode) // if is Not Zero
         {
@@ -60,6 +72,9 @@ private:
         }
         // retrieve the directory path of the filepath
         directory = path.substr(0, path.find_last_of('/'));
+
+        rootNode      = scene->mRootNode;
+        globalInverse = glm::inverse(toMat4(scene->mRootNode->mTransformation));
 
         // process ASSIMP's root node recursively
         processNode(scene->mRootNode, scene);
@@ -132,9 +147,42 @@ private:
             else
                 vertex.TexCoords = glm::vec2(0.0f, 0.0f);
 
+            // initialize bone slots — filled in the bone pass below
+            for (int s = 0; s < MAX_BONE_INFLUENCE; s++) {
+                vertex.m_BoneIDs[s] = 0;
+                vertex.m_Weights[s] = 0.0f;
+            }
+
             vertices.push_back(vertex);
         }
-        // now wak through each of the mesh's faces (a face is a mesh its triangle) and retrieve the corresponding vertex indices.
+
+        // ── Bone weights ──────────────────────────────────────────────────────
+        for (unsigned int b = 0; b < mesh->mNumBones; b++) {
+            aiBone*     bone     = mesh->mBones[b];
+            std::string boneName = bone->mName.C_Str();
+
+            if (boneMap.find(boneName) == boneMap.end()) {
+                BoneInfo bi;
+                bi.id           = (int)boneMap.size();
+                bi.offsetMatrix = toMat4(bone->mOffsetMatrix);
+                boneMap[boneName] = bi;
+            }
+            int boneId = boneMap[boneName].id;
+
+            for (unsigned int w = 0; w < bone->mNumWeights; w++) {
+                int   vIdx   = (int)bone->mWeights[w].mVertexId;
+                float weight = bone->mWeights[w].mWeight;
+                for (int s = 0; s < MAX_BONE_INFLUENCE; s++) {
+                    if (vertices[vIdx].m_Weights[s] == 0.0f) {
+                        vertices[vIdx].m_BoneIDs[s] = boneId;
+                        vertices[vIdx].m_Weights[s] = weight;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // now walk through each of the mesh's faces and retrieve the corresponding vertex indices.
         for(unsigned int i = 0; i < mesh->mNumFaces; i++)
         {
             aiFace face = mesh->mFaces[i];
@@ -200,19 +248,42 @@ private:
         }
         return textures;
     }
-};
 
+    // Converts aiMatrix4x4 (row-major) to glm::mat4 (column-major).
+    static glm::mat4 toMat4(const aiMatrix4x4& m)
+    {
+        glm::mat4 r;
+        r[0][0]=m.a1; r[1][0]=m.a2; r[2][0]=m.a3; r[3][0]=m.a4;
+        r[0][1]=m.b1; r[1][1]=m.b2; r[2][1]=m.b3; r[3][1]=m.b4;
+        r[0][2]=m.c1; r[1][2]=m.c2; r[2][2]=m.c3; r[3][2]=m.c4;
+        r[0][3]=m.d1; r[1][3]=m.d2; r[2][3]=m.d3; r[3][3]=m.d4;
+        return r;
+    }
+};
 
 unsigned int TextureFromFile(const char *path, const string &directory, bool gamma)
 {
     string filename = string(path);
-    filename = directory + '/' + filename;
+    
+    // ── SANITIZE INPUT PATH ──────────────────────────────────────────────────
+    // Standardize Windows slashes to Unix slashes
+    std::replace(filename.begin(), filename.end(), '\\', '/');
+
+    // Isolate only the filename (e.g., "MMD_007409_TEX3.png")
+    size_t lastSlash = filename.find_last_of('/');
+    if (lastSlash != std::string::npos) {
+        filename = filename.substr(lastSlash + 1);
+    }
+
+    // Construct clean local destination target path
+    string finalPath = directory + '/' + filename;
+    // ─────────────────────────────────────────────────────────────────────────
 
     unsigned int textureID;
     glGenTextures(1, &textureID);
 
     int width, height, nrComponents;
-    unsigned char *data = stbi_load(filename.c_str(), &width, &height, &nrComponents, 0);
+    unsigned char *data = stbi_load(finalPath.c_str(), &width, &height, &nrComponents, 0);
     if (data)
     {
         GLenum format;
@@ -236,7 +307,7 @@ unsigned int TextureFromFile(const char *path, const string &directory, bool gam
     }
     else
     {
-        std::cout << "Texture failed to load at path: " << path << std::endl;
+        std::cout << "Texture failed to load at path: " << finalPath << std::endl;
         stbi_image_free(data);
     }
 

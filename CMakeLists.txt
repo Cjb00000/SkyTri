@@ -39,7 +39,10 @@ target_link_libraries(imgui PUBLIC glfw)
 
 # Main executable
 add_executable(skytri
-    src/Source.cpp
+    src/Source_old.cpp
+    src/application.cpp
+    src/camera_controller.cpp
+    src/ui.cpp
     src/glad.c
     src/stb_image.cpp
 )
