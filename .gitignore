@@ -4,6 +4,7 @@ Debug/
 Release/
 *.o
 *.obj
+!assets/**/*.obj
 
 # IDE and Editor files
 .vscode/
