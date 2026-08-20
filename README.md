@@ -67,7 +67,7 @@ git submodule update --init --recursive
 mkdir build
 cd build
 cmake ..
-cmake --build . --config Debug
+cmake --build . --config Release
 ```
 
 **Linux/Mac:**
@@ -82,7 +82,7 @@ make
 
 **Windows:**
 ```bash
-./build/Debug/skytri.exe
+./build/Release/skytri.exe
 ```
 
 **Linux/Mac:**
